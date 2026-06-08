@@ -314,11 +314,38 @@ class Rules:
     def _adjust_list_boundaries(self, main_boundaries: set[int], text: str) -> None:
         """Remove and re-align boundaries around list markers."""
         horiz_matches = list(self.HORIZONTAL_LIST_FINDER.finditer(text))
-        if len(horiz_matches) >= 2:
-            main_boundaries.difference_update(m.end() for m in horiz_matches)
+
+        # A bare marker like "A." or "1." only behaves as a list item when its
+        # context indicates list structure. Without this check, ordinary prose
+        # such as "I really want letter A. I asked for the B." is mistaken for a
+        # flattened list. A marker is "valid" when it starts the text, follows a
+        # list-introducing character (a terminator, ":" or newline), or continues
+        # an already-accepted chain with no intervening sentence terminator.
+        introducers = self.TERMINATORS | {":", "\n"}
+        valid_matches: list = []
+        last_valid_end = -1
+        for m in horiz_matches:
+            if m.start() == 0:
+                valid = True
+            elif text[m.start() - 1] in introducers:
+                valid = True
+            elif last_valid_end != -1 and not any(
+                ch in self.TERMINATORS
+                for ch in text[last_valid_end : m.start()]
+            ):
+                valid = True
+            else:
+                valid = False
+
+            if valid:
+                valid_matches.append(m)
+                last_valid_end = m.end()
+
+        if len(valid_matches) >= 2:
+            main_boundaries.difference_update(m.end() for m in valid_matches)
             # Shift boundaries back (1.\)| => |1.\), a. | => |a. ) to correctly
             # terminate the preceding sentence before flattened horizontal list.
-            main_boundaries.update(m.start() + 1 for m in horiz_matches if m.start())
+            main_boundaries.update(m.start() + 1 for m in valid_matches if m.start())
 
         main_boundaries.difference_update(
             m.end() for m in self.VERTICAL_LIST_START_FINDER.finditer(text)
